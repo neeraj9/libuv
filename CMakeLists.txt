@@ -26,6 +26,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(LIBUV_BUILD_SHARED "Build shared lib" ON)
 
+# Option to link mimalloc on Windows Debug builds
+option(LIBUV_LINK_MIMALLOC "Link against the mimalloc library on Windows for Debug builds" ON)
+
 cmake_dependent_option(LIBUV_BUILD_TESTS
   "Build the unit tests when BUILD_TESTING is enabled and we are the root project" ON
   "BUILD_TESTING;LIBUV_BUILD_SHARED;CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR" OFF)
@@ -197,6 +200,28 @@ if(WIN32)
        dbghelp
        ole32
        shell32)
+  if(LIBUV_LINK_MIMALLOC)
+    # Use the helper module to find mimalloc (headers & libs), prefer static libs if available.
+    find_package(Mimalloc)
+    if(MIMALLOC_FOUND)
+      # we dont have to append to uv_defines because we eventually
+      # target_compile_definitions() uv PRIVATE LIBUV_LINK_MIMALLOC
+      # which is equivalent.
+      # list(APPEND uv_defines LIBUV_LINK_MIMALLOC)
+      if(MIMALLOC_INCLUDE_DIR)
+        message(STATUS "Found mimalloc include dir: ${MIMALLOC_INCLUDE_DIR}")
+      endif()
+      if(MIMALLOC_LIBRARIES)
+        list(APPEND uv_libraries ${MIMALLOC_LIBRARIES})
+      else()
+        # Fall back to linking by name if the concrete libraries aren't detected
+        list(APPEND uv_libraries "$<$<CONFIG:Debug>:mimalloc-debug.lib>" "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:mimalloc.lib>")
+      endif()
+      message(STATUS "LIBUV_LINK_MIMALLOC: mimalloc integration activated (headers: ${MIMALLOC_INCLUDE_DIR})")
+    else()
+      message(WARNING "LIBUV_LINK_MIMALLOC: requested but Mimalloc not found; continuing without mimalloc")
+    endif()
+  endif()
   list(APPEND uv_sources
        src/win/async.c
        src/win/core.c
@@ -487,10 +512,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "OS390")
   target_include_directories(uv_a PUBLIC $<BUILD_INTERFACE:${ZOSLIB_DIR}/include>)
   set_target_properties(uv_a PROPERTIES LINKER_LANGUAGE CXX)
 endif()
-target_link_libraries(uv_a ${uv_libraries})
+# For static libraries, link dependencies as PUBLIC so they propagate to consumers
+target_link_libraries(uv_a PUBLIC ${uv_libraries})
 set_target_properties(uv_a PROPERTIES OUTPUT_NAME "uv")
 if(WIN32)
   set_target_properties(uv_a PROPERTIES PREFIX "lib")
+  # If FindMimalloc detected mimalloc, add include dirs and compile definitions
+  if(LIBUV_LINK_MIMALLOC AND MIMALLOC_FOUND)
+    if(MIMALLOC_INCLUDE_DIRS)
+      target_include_directories(uv_a PRIVATE ${MIMALLOC_INCLUDE_DIRS})
+      if(TARGET uv)
+        target_include_directories(uv PRIVATE ${MIMALLOC_INCLUDE_DIRS})
+      endif()
+    endif()
+    # Define the macro so the code includes mimalloc.h in source
+    target_compile_definitions(uv_a PRIVATE LIBUV_LINK_MIMALLOC)
+    if(TARGET uv)
+      target_compile_definitions(uv PRIVATE LIBUV_LINK_MIMALLOC)
+    endif()
+  endif()
 endif()
 
 if(LIBUV_BUILD_TESTS)

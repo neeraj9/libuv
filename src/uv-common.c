@@ -37,6 +37,10 @@
 # include <sys/un.h> /* AF_UNIX, sockaddr_un */
 #endif
 
+#if defined(LIBUV_LINK_MIMALLOC)
+# include <mimalloc.h>
+#endif
+
 
 typedef struct {
   uv_malloc_func local_malloc;
@@ -46,10 +50,17 @@ typedef struct {
 } uv__allocator_t;
 
 static uv__allocator_t uv__allocator = {
+#if defined(LIBUV_LINK_MIMALLOC)
+  mi_malloc,
+  mi_realloc,
+  mi_calloc,
+  mi_free,
+#else
   malloc,
   realloc,
   calloc,
   free,
+#endif
 };
 
 char* uv__strdup(const char* s) {
